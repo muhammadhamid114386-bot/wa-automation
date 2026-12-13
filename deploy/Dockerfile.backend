@@ -1,0 +1,9 @@
+FROM python:3.13-slim
+WORKDIR /app
+COPY backend/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/ -r requirements.txt
+COPY backend /app
+RUN useradd --system --uid 10001 app
+USER app
+EXPOSE 8001
+CMD ["python", "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log"]

@@ -1,0 +1,34 @@
+name: Pilot container checks
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build on ARM Linux
+        working-directory: deploy
+        run: |
+          sh init.sh localhost
+          docker compose config --quiet
+          docker compose build
+      - name: Test private services and web proxy
+        working-directory: deploy
+        run: |
+          docker compose up -d --wait --wait-timeout 180
+          curl -kfSs --retry 5 --retry-all-errors https://localhost/api/health
+          curl -kfSs https://localhost/login | grep -q 'id="root"'
+          docker compose exec -T backend python - <<'PY'
+          import os, httpx
+          base = os.environ["WHATSAPP_GATEWAY_URL"]
+          assert httpx.get(base+"/health").json()["ok"]
+          path = base+"/instance/probe/status"
+          assert httpx.get(path).status_code == 401
+          assert httpx.get(path, headers={"x-gateway-secret":os.environ["WHATSAPP_GATEWAY_SECRET"]}).json()["status"] == "disconnected"
+          PY
+      - name: Show service state
+        if: failure()
+        working-directory: deploy
+        run: docker compose ps -a

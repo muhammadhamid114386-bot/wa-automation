@@ -1,0 +1,32 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Clock3, Star, MessageSquareHeart } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { apiGet, apiPut, ApiError, formatApiError } from "@/lib/api";
+import { jobLabel, type FeedbackReport } from "@/lib/delivery";
+
+export function FeedbackSummary() {
+  const query = useQuery({ queryKey: ["feedback", 1], queryFn: () => apiGet<FeedbackReport>("/feedback?page=1"), refetchInterval: 30000 });
+  const summary = query.data?.summary;
+  return <section data-testid="feedback-summary" className="rounded-2xl border bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-2 font-heading text-xl font-bold"><MessageSquareHeart size={20}/> Customer feedback</h2><Link to="/feedback" className="text-sm font-semibold text-primary">View feedback & automation →</Link></div>
+    {query.error ? <p role="alert" className="mt-3 text-sm">Could not load feedback. <button className="underline" onClick={() => query.refetch()}>Retry</button></p> : <div className="mt-5 grid grid-cols-3 gap-3"><div><p className="text-2xl font-bold">{summary?.average?.toFixed(1) ?? "—"}<span className="text-sm font-normal text-muted-foreground"> / 5</span></p><p className="text-xs text-muted-foreground">Average rating</p></div><div><p className="text-2xl font-bold">{summary?.responses ?? "—"}</p><p className="text-xs text-muted-foreground">Responses</p></div><div><p className="text-2xl font-bold">{summary?.low_ratings ?? "—"}</p><p className="text-xs text-muted-foreground">Low ratings (1–2)</p></div></div>}
+  </section>;
+}
+
+export default function Feedback() {
+  const [page, setPage] = useState(1);
+  const query = useQuery({ queryKey: ["feedback", page], queryFn: () => apiGet<FeedbackReport>(`/feedback?page=${page}`), refetchInterval: 15000 });
+  const config = useQuery({ queryKey: ["feedback-automation"], queryFn: () => apiGet<{ feedback_enabled: boolean; delay_minutes: number }>("/feedback/automation") });
+  const client = useQueryClient();
+  const save = useMutation({ mutationFn: (enabled: boolean) => apiPut<{ feedback_enabled: boolean; delay_minutes: number }>("/feedback/automation", { feedback_enabled: enabled }), onSuccess: data => { client.setQueryData(["feedback-automation"], data); } });
+  return <div data-testid="feedback-page" className="mx-auto max-w-6xl space-y-6"><div><p className="text-xs font-bold uppercase tracking-widest text-primary">Listen & improve</p><h1 className="mt-2 font-heading text-3xl font-bold">Feedback & automation</h1><p className="mt-2 text-sm text-muted-foreground">Every delivery has a story. Keep customer ratings and comments attached to the right order.</p></div>
+    <section className="rounded-2xl border bg-card p-5"><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="flex items-center gap-2 font-bold"><Clock3 size={18}/> Post-delivery feedback</h2><p className="mt-2 text-sm text-muted-foreground">Automatically ask once, 20 minutes after you mark an order Delivered.</p></div><label className="flex items-center gap-2 rounded-full bg-muted px-4 py-2 text-sm font-semibold"><input data-testid="feedback-enabled" type="checkbox" disabled={!config.data || save.isPending} checked={save.isPending ? save.variables : config.data?.feedback_enabled ?? false} onChange={e => save.mutate(e.target.checked)}/>{save.isPending ? "Saving…" : config.data?.feedback_enabled ? "Automation on" : "Automation off"}</label></div><p className="mt-4 text-xs leading-relaxed text-muted-foreground">The customer replies with a 1–5 rating and optional comment, e.g. “Feedback #1001: 5 Great food”. Requests stay saved across restarts. Simulator requests remain in the test chat. Real messages need an active WhatsApp conversation; requests outside the reply window are marked for action. Switching off skips requests that become due while disabled.</p>
+    {(config.error || save.error) && <p role="alert" className="mt-3 text-sm text-destructive">{save.error instanceof ApiError ? formatApiError(save.error.body) : "Could not load or save automation settings."} <button onClick={() => config.refetch()} className="underline">Reload</button></p>}</section>
+    <FeedbackSummary/>
+    {query.isLoading && <p role="status">Loading feedback…</p>}{query.error && <p role="alert">Could not load feedback. <button className="underline" onClick={() => query.refetch()}>Retry</button></p>}
+    <div className="space-y-3">{query.data?.items.map(row => <article key={row.id} className="rounded-2xl border bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><Link to={`/orders/${row.id}`} className="font-bold text-primary">Order #{row.order_number}</Link><p className="mt-1 text-sm">{row.customer_name}{row.rider && <span className="text-muted-foreground"> · Rider: {row.rider.name}</span>}</p></div>{row.feedback ? <span className="flex items-center gap-1 rounded-full bg-amber-500/10 px-3 py-1.5 font-bold text-amber-700 dark:text-amber-400"><Star size={16} fill="currentColor"/> {row.feedback.rating}/5</span> : <span className="rounded-full bg-muted px-3 py-1.5 text-xs font-semibold">{jobLabel(row.feedback_request.state)}</span>}</div>{row.feedback?.comment && <p className="mt-3 whitespace-pre-wrap break-words text-sm">{row.feedback.comment}</p>}<p className="mt-3 text-xs text-muted-foreground">Delivered {new Date(row.delivered_at).toLocaleString("en-PK")}{row.feedback_request.state === "scheduled" && row.feedback_request.due_at && ` · Request due ${new Date(row.feedback_request.due_at).toLocaleTimeString("en-PK")}`}</p>{row.feedback_request.reason && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{row.feedback_request.reason}</p>}</article>)}</div>
+    {!query.isLoading && !query.error && !query.data?.items.length && <p className="rounded-2xl border border-dashed p-10 text-center text-muted-foreground">Feedback will appear here after your next completed delivery.</p>}
+    {(query.data?.total || 0) > 25 && <div className="flex items-center justify-between"><Button variant="outline" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</Button><span className="text-sm">Page {page}</span><Button variant="outline" disabled={page * 25 >= (query.data?.total || 0)} onClick={() => setPage(p => p + 1)}>Next</Button></div>}
+  </div>;
+}

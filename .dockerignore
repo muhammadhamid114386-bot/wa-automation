@@ -1,0 +1,15 @@
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+.git
+local
+memory
+test_reports
+tests
+**/__pycache__
+**/.pytest_cache
+frontend/dist
+whatsapp-gateway/sessions
+**/*.log
+backend/tests

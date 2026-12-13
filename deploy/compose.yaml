@@ -1,0 +1,77 @@
+name: restaurant-whatsapp
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set the public domain}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    environment:
+      APP_ENV: production
+      TENANT_DATABASES: separate
+      WHATSAPP_GATEWAY_URL: http://gateway:3001
+      WHATSAPP_GATEWAY_SECRET: ${WHATSAPP_GATEWAY_SECRET:?Set the gateway secret}
+      MENU_STORAGE: mongo
+      APP_URL: https://${APP_DOMAIN}
+      CORS_ORIGINS: https://${APP_DOMAIN}
+      JWT_SECRET: ${JWT_SECRET:?Set a random secret}
+      SEED_DEMO: "false"
+      MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongo:27017/?authSource=admin
+      DB_NAME: ${DB_NAME:?Set the preserved database name}
+      EMERGENT_LLM_KEY: ${EMERGENT_LLM_KEY:-}
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.gateway
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: silent
+      BACKEND_URL: http://backend:8001
+      WHATSAPP_GATEWAY_SECRET: ${WHATSAPP_GATEWAY_SECRET:?Set the gateway secret}
+    volumes:
+      - wa_sessions:/app/sessions
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  mongo:
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:?Set Mongo username}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set Mongo password}
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+volumes:
+  caddy_data:
+  caddy_config:
+  mongo_data:
+  wa_sessions:
